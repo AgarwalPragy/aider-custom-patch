@@ -1035,6 +1035,9 @@ class Model(ModelSettings):
 
         pyperclip.copy(formatted_messages)
 
+        while pyperclip.paste() != formatted_messages:
+            time.sleep(0)
+
         if self.io is not None:
             self.io.tool_output("""✓ Request copied to clipboard
 → Paste into LLM web UI
