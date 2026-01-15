@@ -53,6 +53,72 @@ from ..dump import dump  # noqa: F401
 from .chat_chunks import ChatChunks
 
 
+def patch_pyperclip():
+    import base64
+    import sys
+    import pyperclip
+    import termios
+    import tty
+
+    # Define a function to send OSC 52 escape sequence
+    def osc52_copy(text):
+        # Encode text to base64
+        data = base64.b64encode(text.encode('utf-8')).decode('utf-8')
+        # Write the OSC 52 sequence to stdout
+        sys.stdout.write(f"\033]52;c;{data}\a")
+        sys.stdout.flush()
+    
+    # Override pyperclip's copy function
+    pyperclip.copy = osc52_copy
+
+    def osc52_paste():
+        """
+        Patches pyperclip.paste to read from local clipboard via OSC 52.
+        Requires a compatible terminal (iTerm2) with clipboard reading enabled.
+        """
+        # 1. Send the query sequence: \033]52;c;? (Request clipboard)
+        sys.stdout.write("\033]52;c;?\a")
+        sys.stdout.flush()
+    
+        # 2. Capture the response from stdin
+        # We must switch to raw mode to read the escape sequence response
+        fd = sys.stdin.fileno()
+        old_settings = termios.tcgetattr(fd)
+        response = ""
+    
+        try:
+            tty.setraw(fd)
+            while True:
+                char = sys.stdin.read(1)
+                response += char
+                # Stop when we hit the terminator (BEL or ST)
+                if char == '\a' or response.endswith('\033\\'):
+                    break
+        except Exception:
+            pass
+        finally:
+            # Restore terminal settings immediately
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+    
+        # 3. Parse the response: Format is generally \033]52;c;<BASE64>\a
+        try:
+            if ";c;" in response:
+                payload = response.split(';c;')[1].rstrip('\a').rstrip('\033\\')
+                return base64.b64decode(payload).decode('utf-8')
+        except Exception as e:
+            print(f"Clipboard paste error: {e}")
+
+        return ""
+    
+    # Apply the patch
+    pyperclip.paste = osc52_paste
+    
+    print('pyperclip successfully patched!')
+
+patch_pyperclip()
+
+
+
 class UnknownEditFormat(ValueError):
     def __init__(self, edit_format, valid_formats):
         self.edit_format = edit_format
